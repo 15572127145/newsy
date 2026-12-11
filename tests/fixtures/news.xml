@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Test News</title>
+    <link>https://example.com</link>
+    <description>Fixture feed</description>
+    <lastBuildDate>Fri, 11 Dec 2026 07:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Australia budget promises modest relief</title>
+      <link>https://example.com/news/budget?utm_source=rss</link>
+      <description>The Treasurer handed down a mid-year update with limited relief.</description>
+      <pubDate>Fri, 11 Dec 2026 06:30:00 GMT</pubDate>
+      <guid>https://example.com/news/budget</guid>
+    </item>
+    <item>
+      <title>Cyclone lashes the Maldives</title>
+      <link>https://example.com/news/cyclone</link>
+      <description>A state of national disaster has been declared.</description>
+      <pubDate>Fri, 11 Dec 2026 04:00:00 GMT</pubDate>
+      <guid>https://example.com/news/cyclone</guid>
+    </item>
+    <item>
+      <title>Old story from last year</title>
+      <link>https://example.com/news/old</link>
+      <description>This should be filtered out by the freshness window.</description>
+      <pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <guid>https://example.com/news/old</guid>
+    </item>
+  </channel>
+</rss>

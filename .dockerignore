@@ -1,0 +1,7 @@
+target
+data
+dist
+.git
+.github
+.env
+*.sqlite3*

@@ -1,0 +1,18 @@
+services:
+  newsy:
+    image: ghcr.io/15572127145/newsy:latest
+    build: .
+    container_name: newsy
+    restart: unless-stopped
+    user: "${NEWSY_UID:-10001}:${NEWSY_GID:-10001}"
+    environment:
+      NEWSY_HOME: /data
+      TZ: ${TZ:-Australia/Melbourne}
+      NEWSY_LOG_FORMAT: ${NEWSY_LOG_FORMAT:-}
+      NEWSY_LLM_API_KEY: ${NEWSY_LLM_API_KEY:-}
+      NEWSY_TELEGRAM_BOT_TOKEN: ${NEWSY_TELEGRAM_BOT_TOKEN:-}
+      NEWSY_WEBHOOK_URL: ${NEWSY_WEBHOOK_URL:-}
+    volumes:
+      - ./data:/data
+    stdin_open: true
+    tty: true

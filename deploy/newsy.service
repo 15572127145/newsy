@@ -1,0 +1,39 @@
+# Install as /etc/systemd/system/newsy.service after editing paths/user.
+#
+#   useradd --system --home /var/lib/newsy newsy
+#   install -d -o newsy -g newsy -m 0750 /var/lib/newsy
+#   sudo -u newsy NEWSY_HOME=/var/lib/newsy newsy setup
+#   systemctl daemon-reload && systemctl enable --now newsy
+
+[Unit]
+Description=Newsy daily news briefing
+Documentation=https://github.com/15572127145/newsy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=newsy
+Group=newsy
+Environment=NEWSY_HOME=/var/lib/newsy
+Environment=RUST_LOG=info
+ExecStart=/usr/local/bin/newsy run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/newsy
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
