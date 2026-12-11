@@ -160,6 +160,32 @@ For a systemd host, copy `deploy/newsy.service`, create a `newsy` user, put the
 binary in `/usr/local/bin`, run `newsy setup` as that user with
 `NEWSY_HOME=/var/lib/newsy`, then enable the unit.
 
+## Onboarding
+
+First-run setup is a full onboarding, not just credential entry. The TUI and
+`newsy setup --headless` ask:
+
+1. **Provider** — DeepSeek, OpenAI, OpenRouter, Ollama, Anthropic, Gemini or a
+   custom OpenAI-compatible gateway, with base URL and model.
+2. **Keys** — provider API key and Telegram bot token, tested live.
+3. **Region and language** — where local news happens and what language the
+   briefing is written in.
+4. **Interests** — multi-select topics such as politics, business, technology,
+   climate, health, security, sport or culture. These prioritise coverage; a
+   major story outside the list is still included.
+5. **Skip list** — optional topics you do not want, such as celebrity gossip or
+   routine sports results.
+6. **Length and tone** — short, standard or deep; neutral, analytical or
+   conversational.
+7. **Sections** — which parts of the briefing run each day.
+8. **Schedule** — send time and IANA timezone.
+9. **Search** — publisher feeds, GDELT, or both.
+10. **Telegram pairing** — a one-time code sent to the bot.
+
+Every answer is written to `config.toml`, so the agent, scheduler and bot all
+use it. Interests, length and tone can be changed later with `/interests`,
+`/length` and `/tone`.
+
 ## How it works
 
 Each run freezes a 24-hour window and gives the model four tools:
@@ -209,6 +235,8 @@ schema_version = 1
 region = "AU"
 language = "en-AU"
 briefing_file = "briefing.toml"
+interests = ["politics", "business and markets", "technology and AI", "climate"]
+avoid = ["celebrity gossip", "routine sports results"]
 
 [schedule]
 timezone = "Australia/Melbourne"
@@ -217,6 +245,8 @@ paused = false
 
 [report]
 enabled_sections = ["top", "local", "world", "business", "tech", "long_read"]
+length = "standard"                  # short | standard | deep
+tone = "analytical"                  # neutral | analytical | conversational
 
 [llm]
 provider = "openai_compatible"      # openai_compatible | anthropic | gemini
@@ -344,6 +374,10 @@ gracefully if either is unavailable.
 | `/sections` | toggle report sections with inline buttons |
 | `/region [label]` | change the local/regional focus |
 | `/language [tag]` | change the output language |
+| `/interests [a, b]` | show or set the topics you care about |
+| `/length [short\|standard\|deep]` | set briefing length |
+| `/tone [neutral\|analytical\|conversational]` | set briefing tone |
+| `/preferences` | show the reader profile |
 | `/pause`, `/resume` | stop or restart scheduled runs |
 | `/status` | next run, settings, last result |
 | `/cost` | estimated spend today, this week, this month |
@@ -366,6 +400,11 @@ cannot deliver the same day twice.
 and the next run uses the new instructions; no rebuild. `config.toml` decides
 which section ids are enabled. A section's `instruction` is what the model is
 asked to fill; its `title` is the heading used in the report.
+
+Reader preferences (`interests`, `avoid`, `report.length`, `report.tone`) are
+injected into the system prompt as a reader profile. Interests influence story
+selection but do not suppress major news; the skip list is applied only when a
+story is not essential context for something larger.
 
 ## Cost and limits
 

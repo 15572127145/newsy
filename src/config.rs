@@ -19,6 +19,12 @@ pub struct Config {
     pub language: String,
     #[serde(default = "default_briefing_file")]
     pub briefing_file: String,
+    /// Topics the reader cares about, used to prioritise coverage.
+    #[serde(default)]
+    pub interests: Vec<String>,
+    /// Topics or story types to keep out of the briefing.
+    #[serde(default)]
+    pub avoid: Vec<String>,
     #[serde(default)]
     pub schedule: ScheduleConfig,
     #[serde(default)]
@@ -53,6 +59,8 @@ impl Default for Config {
             region: default_region(),
             language: default_language(),
             briefing_file: default_briefing_file(),
+            interests: Vec::new(),
+            avoid: Vec::new(),
             schedule: ScheduleConfig::default(),
             report: ReportConfig::default(),
             llm: LlmConfig::default(),
@@ -94,6 +102,19 @@ impl Default for ScheduleConfig {
 pub struct ReportConfig {
     #[serde(default = "default_sections")]
     pub enabled_sections: Vec<String>,
+    /// short | standard | deep
+    #[serde(default = "default_length")]
+    pub length: String,
+    /// neutral | analytical | conversational
+    #[serde(default = "default_tone")]
+    pub tone: String,
+}
+
+fn default_length() -> String {
+    "standard".to_string()
+}
+fn default_tone() -> String {
+    "analytical".to_string()
 }
 
 fn default_sections() -> Vec<String> {
@@ -104,6 +125,8 @@ impl Default for ReportConfig {
     fn default() -> Self {
         Self {
             enabled_sections: default_sections(),
+            length: default_length(),
+            tone: default_tone(),
         }
     }
 }
@@ -495,6 +518,19 @@ impl Paths {
     }
 }
 
+fn validate_list(items: &[String], name: &str) -> Result<()> {
+    if items.len() > 12 {
+        bail!("{name} can contain at most 12 entries");
+    }
+    for item in items {
+        let item = item.trim();
+        if item.is_empty() || item.chars().count() > 80 || item.chars().any(char::is_control) {
+            bail!("invalid entry in {name}: {item:?}");
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub paths: Paths,
@@ -644,6 +680,17 @@ impl Settings {
         if cfg.report.enabled_sections.is_empty() {
             bail!("at least one report section must be enabled");
         }
+        if !matches!(cfg.report.length.as_str(), "short" | "standard" | "deep") {
+            bail!("report.length must be short, standard or deep");
+        }
+        if !matches!(
+            cfg.report.tone.as_str(),
+            "neutral" | "analytical" | "conversational"
+        ) {
+            bail!("report.tone must be neutral, analytical or conversational");
+        }
+        validate_list(&cfg.interests, "interests")?;
+        validate_list(&cfg.avoid, "avoid")?;
         if cfg.llm.model.trim().is_empty() {
             bail!("llm.model cannot be empty");
         }
@@ -767,6 +814,21 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn report_preferences_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::load_with_env(Paths::for_home(dir.path()), no_env).unwrap();
+        settings.config.report.length = "epic".into();
+        assert!(settings.validate().is_err());
+        settings.config.report.length = "deep".into();
+        settings.config.report.tone = "angry".into();
+        assert!(settings.validate().is_err());
+        settings.config.report.tone = "neutral".into();
+        settings.config.interests = vec!["politics".into(), "science".into()];
+        settings.config.avoid = vec!["celebrity gossip".into()];
+        settings.validate().unwrap();
     }
 
     #[test]

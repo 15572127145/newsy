@@ -25,8 +25,8 @@ or use the fixtures in `tests/fixtures/`.
   provider instance (one run).
 - `src/fetch.rs` — SSRF guard, redirect handling, throttling, extraction with
   `readabilityrs`. Public HTTP(S) only.
-- `src/report.rs` — briefing parsing, prompts, validation, footer, Telegram
-  splitting and markdown-to-HTML.
+- `src/report.rs` — briefing parsing, reader-profile prompts, validation,
+  footer, Telegram splitting and markdown-to-HTML.
 - `src/store.rs` + `migrations/` — SQLite WAL. Add schema changes as a new
   migration; never edit an applied one.
 - `src/setup.rs` — blocking ratatui wizard plus `setup --headless` line prompts.
@@ -51,6 +51,10 @@ or use the fixtures in `tests/fixtures/`.
 - Config writes are atomic; secrets are `0600` on unix. Never print keys.
 - Bot changes persist `config.toml` only. Secret changes belong in `newsy setup`
   or the environment.
+- Onboarding preferences live in `Config` (`interests`, `avoid`,
+  `report.length`, `report.tone`, `region`, `language`) and are rendered by
+  `report::reader_profile`. Keep both TUI steps and headless prompts in sync
+  when adding a new preference.
 - `run-once --dry-run` must not create report/story rows. Run records are only
   written by real runs.
 - Telegram permits one long-poll consumer per bot token. Do not start `run`

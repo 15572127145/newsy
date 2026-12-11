@@ -26,6 +26,10 @@ Newsy commands
 /sections - choose which report sections are included
 /region [label] - set the news region, e.g. AU or US
 /language [tag] - set the output language, e.g. en-AU
+/interests [a, b] - show or set the topics you care about
+/length [short|standard|deep] - set briefing length
+/tone [neutral|analytical|conversational] - set tone
+/preferences - show the reader profile
 /pause - stop scheduled briefings
 /resume - restart scheduled briefings
 /status - next run, settings and last result
@@ -232,6 +236,107 @@ async fn handle_message(app: Arc<App>, bot: Bot, msg: Message) -> HandlerResult 
             )
             .await?;
         }
+        "interests" => {
+            let interests = split_list(&args);
+            if interests.is_empty() {
+                let current = if settings.config.interests.is_empty() {
+                    "general news".to_string()
+                } else {
+                    settings.config.interests.join(", ")
+                };
+                send_text(&bot, chat_id, &format!("Interests: {current}")).await?;
+            } else {
+                update_and_reply(
+                    &app,
+                    &bot,
+                    chat_id,
+                    |s| {
+                        s.config.interests = interests.clone();
+                        Ok(())
+                    },
+                    &format!("Interests set to: {}", interests.join(", ")),
+                )
+                .await?;
+            }
+        }
+        "length" => {
+            let value = args.trim().to_ascii_lowercase();
+            if value.is_empty() {
+                send_text(
+                    &bot,
+                    chat_id,
+                    &format!("Briefing length: {}", settings.config.report.length),
+                )
+                .await?;
+            } else if !matches!(value.as_str(), "short" | "standard" | "deep") {
+                send_text(&bot, chat_id, "Use /length short, standard or deep.").await?;
+            } else {
+                let value = value.clone();
+                update_and_reply(
+                    &app,
+                    &bot,
+                    chat_id,
+                    |s| {
+                        s.config.report.length = value.clone();
+                        Ok(())
+                    },
+                    &format!("Briefing length set to {value}."),
+                )
+                .await?;
+            }
+        }
+        "tone" => {
+            let value = args.trim().to_ascii_lowercase();
+            if value.is_empty() {
+                send_text(
+                    &bot,
+                    chat_id,
+                    &format!("Tone: {}", settings.config.report.tone),
+                )
+                .await?;
+            } else if !matches!(value.as_str(), "neutral" | "analytical" | "conversational") {
+                send_text(
+                    &bot,
+                    chat_id,
+                    "Use /tone neutral, analytical or conversational.",
+                )
+                .await?;
+            } else {
+                let value = value.clone();
+                update_and_reply(
+                    &app,
+                    &bot,
+                    chat_id,
+                    |s| {
+                        s.config.report.tone = value.clone();
+                        Ok(())
+                    },
+                    &format!("Tone set to {value}."),
+                )
+                .await?;
+            }
+        }
+        "preferences" => {
+            let text = format!(
+                "Reader profile\nRegion: {}\nLanguage: {}\nInterests: {}\nAvoid: {}\nLength: {}\nTone: {}\nSections: {}",
+                settings.config.region,
+                settings.config.language,
+                if settings.config.interests.is_empty() {
+                    "general news".to_string()
+                } else {
+                    settings.config.interests.join(", ")
+                },
+                if settings.config.avoid.is_empty() {
+                    "nothing specific".to_string()
+                } else {
+                    settings.config.avoid.join(", ")
+                },
+                settings.config.report.length,
+                settings.config.report.tone,
+                settings.config.report.enabled_sections.join(", ")
+            );
+            send_text(&bot, chat_id, &text).await?;
+        }
         "status" => handle_status(&app, &bot, chat_id, &settings).await?,
         "cost" => handle_cost(&app, &bot, chat_id, &settings).await?,
         "history" => handle_history(&app, &bot, chat_id).await?,
@@ -249,6 +354,15 @@ fn parse_command(text: &str) -> Option<(String, String)> {
     }
     let args = parts.next().unwrap_or("").trim().to_string();
     Some((name, args))
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(ToString::to_string)
+        .collect()
 }
 
 fn valid_label(value: &str) -> bool {
@@ -427,6 +541,16 @@ async fn handle_status(app: &App, bot: &Bot, chat_id: i64, settings: &Settings) 
         settings.config.region,
         settings.config.language,
         settings.config.report.enabled_sections.join(", ")
+    ));
+    lines.push(format!(
+        "Interests: {} | Length: {} | Tone: {}",
+        if settings.config.interests.is_empty() {
+            "general".to_string()
+        } else {
+            settings.config.interests.join(", ")
+        },
+        settings.config.report.length,
+        settings.config.report.tone
     ));
     lines.push(format!(
         "Model: {} via {}",

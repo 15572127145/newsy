@@ -29,6 +29,14 @@ enum Step {
     Model,
     BaseUrl,
     ApiKey,
+    Region,
+    Language,
+    Interests,
+    Avoid,
+    Length,
+    Tone,
+    Sections,
+    Schedule,
     Search,
     Telegram,
     Pairing,
@@ -42,10 +50,18 @@ impl Step {
             Step::Model => 2,
             Step::BaseUrl => 3,
             Step::ApiKey => 4,
-            Step::Search => 5,
-            Step::Telegram => 6,
-            Step::Pairing => 7,
-            Step::Review => 8,
+            Step::Region => 5,
+            Step::Language => 6,
+            Step::Interests => 7,
+            Step::Avoid => 8,
+            Step::Length => 9,
+            Step::Tone => 10,
+            Step::Sections => 11,
+            Step::Schedule => 12,
+            Step::Search => 13,
+            Step::Telegram => 14,
+            Step::Pairing => 15,
+            Step::Review => 16,
         }
     }
 
@@ -54,7 +70,15 @@ impl Step {
             Step::Provider => Step::Model,
             Step::Model => Step::BaseUrl,
             Step::BaseUrl => Step::ApiKey,
-            Step::ApiKey => Step::Search,
+            Step::ApiKey => Step::Region,
+            Step::Region => Step::Language,
+            Step::Language => Step::Interests,
+            Step::Interests => Step::Avoid,
+            Step::Avoid => Step::Length,
+            Step::Length => Step::Tone,
+            Step::Tone => Step::Sections,
+            Step::Sections => Step::Schedule,
+            Step::Schedule => Step::Search,
             Step::Search => Step::Telegram,
             Step::Telegram => Step::Pairing,
             Step::Pairing => Step::Review,
@@ -68,13 +92,62 @@ impl Step {
             Step::Model => Step::Provider,
             Step::BaseUrl => Step::Model,
             Step::ApiKey => Step::BaseUrl,
-            Step::Search => Step::ApiKey,
+            Step::Region => Step::ApiKey,
+            Step::Language => Step::Region,
+            Step::Interests => Step::Language,
+            Step::Avoid => Step::Interests,
+            Step::Length => Step::Avoid,
+            Step::Tone => Step::Length,
+            Step::Sections => Step::Tone,
+            Step::Schedule => Step::Sections,
+            Step::Search => Step::Schedule,
             Step::Telegram => Step::Search,
             Step::Pairing => Step::Telegram,
             Step::Review => Step::Pairing,
         }
     }
 }
+
+struct SectionChoice {
+    id: String,
+    title: String,
+}
+
+const TOPICS: &[&str] = &[
+    "Politics and government",
+    "Local and community",
+    "World affairs",
+    "Business and markets",
+    "Technology and AI",
+    "Science and health",
+    "Climate and environment",
+    "Energy and resources",
+    "Security and defence",
+    "Sport",
+    "Culture and arts",
+    "Media and internet",
+];
+
+const LENGTH_OPTIONS: &[(&str, &str)] = &[
+    ("short", "Short: under 600 words, 1-2 sentences per story"),
+    (
+        "standard",
+        "Standard: about 900 words, 2-3 sentences per story",
+    ),
+    ("deep", "Deep: 1200-1500 words, more context and analysis"),
+];
+
+const TONE_OPTIONS: &[(&str, &str)] = &[
+    ("neutral", "Neutral: factual, no adjectives or opinion"),
+    (
+        "analytical",
+        "Analytical: explain why it matters and what is uncertain",
+    ),
+    (
+        "conversational",
+        "Conversational: plain wording, short sentences",
+    ),
+];
 
 struct Preset {
     label: &'static str,
@@ -165,6 +238,17 @@ struct Wizard {
     model: String,
     base_url: String,
     api_key: String,
+    region: String,
+    language: String,
+    interests: Vec<String>,
+    topic_cursor: usize,
+    avoid: String,
+    length_idx: usize,
+    tone_idx: usize,
+    sections: Vec<SectionChoice>,
+    enabled_sections: Vec<String>,
+    section_cursor: usize,
+    schedule: String,
     telegram_token: String,
     paired_chat_id: Option<i64>,
     paired_user_id: Option<i64>,
@@ -205,6 +289,7 @@ pub async fn run_headless(paths: Paths) -> Result<()> {
 fn headless_blocking(paths: Paths) -> Result<()> {
     let interactive = io::stdin().is_terminal();
     let mut settings = Settings::load(paths)?;
+    let briefing = Briefing::load(&settings.paths.briefing(&settings.config))?;
     println!("Newsy headless setup");
     println!("Data directory: {}\n", settings.paths.home.display());
     if !interactive {
@@ -299,6 +384,110 @@ fn headless_blocking(paths: Paths) -> Result<()> {
         bail!("setup stopped at the LLM check");
     }
 
+    let region = prompt(
+        "Region (AU, Melbourne, Global)",
+        &settings.config.region,
+        interactive,
+    )?;
+    settings.config.region = region.trim().to_string();
+    let language = prompt(
+        "Output language (en-AU, en, fr)",
+        &settings.config.language,
+        interactive,
+    )?;
+    settings.config.language = language.trim().to_string();
+
+    let interests_default = settings.config.interests.join(", ");
+    let interests = prompt(
+        "Topics you care about, comma-separated (blank for general news)",
+        &interests_default,
+        interactive,
+    )?;
+    settings.config.interests = split_list(&interests);
+    check_list(&settings.config.interests)?;
+    let avoid_default = settings.config.avoid.join(", ");
+    let avoid = prompt(
+        "Topics to skip, comma-separated (blank for none)",
+        &avoid_default,
+        interactive,
+    )?;
+    settings.config.avoid = split_list(&avoid);
+    check_list(&settings.config.avoid)?;
+
+    let length_default = LENGTH_OPTIONS
+        .iter()
+        .position(|(id, _)| *id == settings.config.report.length)
+        .unwrap_or(1);
+    let length_index = choose(
+        "Briefing length",
+        &LENGTH_OPTIONS
+            .iter()
+            .map(|(_, label)| *label)
+            .collect::<Vec<_>>(),
+        length_default,
+        interactive,
+    )?;
+    settings.config.report.length = LENGTH_OPTIONS[length_index].0.to_string();
+    let tone_default = TONE_OPTIONS
+        .iter()
+        .position(|(id, _)| *id == settings.config.report.tone)
+        .unwrap_or(1);
+    let tone_index = choose(
+        "Tone",
+        &TONE_OPTIONS
+            .iter()
+            .map(|(_, label)| *label)
+            .collect::<Vec<_>>(),
+        tone_default,
+        interactive,
+    )?;
+    settings.config.report.tone = TONE_OPTIONS[tone_index].0.to_string();
+
+    println!("Sections:");
+    for section in &briefing.sections {
+        println!("  {} = {}", section.id, section.title);
+    }
+    let sections_default = settings.config.report.enabled_sections.join(", ");
+    let sections = prompt(
+        "Sections to enable, comma-separated ids (or 'all')",
+        &sections_default,
+        interactive,
+    )?;
+    let chosen = if sections.trim().eq_ignore_ascii_case("all") {
+        briefing
+            .sections
+            .iter()
+            .map(|section| section.id.clone())
+            .collect::<Vec<_>>()
+    } else {
+        split_list(&sections)
+    };
+    if chosen.is_empty() {
+        bail!("at least one section must be enabled");
+    }
+    for id in &chosen {
+        if !briefing.sections.iter().any(|section| &section.id == id) {
+            bail!("unknown section id: {id}");
+        }
+    }
+    settings.config.report.enabled_sections = chosen;
+
+    let schedule_default = format!(
+        "{} {}",
+        settings.config.schedule.send_time, settings.config.schedule.timezone
+    );
+    let schedule = prompt(
+        "Send time and timezone (HH:MM Area/City)",
+        &schedule_default,
+        interactive,
+    )?;
+    let schedule = normalize_schedule(&schedule)?;
+    let mut parts = schedule.split_whitespace();
+    if let (Some(time), Some(timezone)) = (parts.next(), parts.next()) {
+        settings.config.schedule.send_time = time.to_string();
+        settings.config.schedule.timezone = timezone.to_string();
+    }
+
     let search_index = choose(
         "Search provider",
         &[
@@ -382,7 +571,6 @@ Send this code to your Newsy bot in a private chat:
     }
 
     settings.validate()?;
-    let briefing = Briefing::load(&settings.paths.briefing(&settings.config))?;
     briefing.validate_enabled(&settings.config)?;
     settings.save_config()?;
     settings.save_secrets()?;
@@ -509,6 +697,15 @@ fn setup_blocking(paths: Paths) -> Result<()> {
         .iter()
         .position(|(id, _)| *id == settings.config.search.provider)
         .unwrap_or(0);
+    let briefing = Briefing::load(&paths.briefing(&settings.config))?;
+    let length_idx = LENGTH_OPTIONS
+        .iter()
+        .position(|(id, _)| *id == settings.config.report.length)
+        .unwrap_or(1);
+    let tone_idx = TONE_OPTIONS
+        .iter()
+        .position(|(id, _)| *id == settings.config.report.tone)
+        .unwrap_or(1);
     let mut wizard = Wizard {
         step: Step::Provider,
         preset_idx,
@@ -516,6 +713,27 @@ fn setup_blocking(paths: Paths) -> Result<()> {
         model: settings.config.llm.model.clone(),
         base_url: settings.config.llm.base_url.clone(),
         api_key: settings.secrets.llm.api_key.clone().unwrap_or_default(),
+        region: settings.config.region.clone(),
+        language: settings.config.language.clone(),
+        interests: settings.config.interests.clone(),
+        topic_cursor: 0,
+        avoid: settings.config.avoid.join(", "),
+        length_idx,
+        tone_idx,
+        sections: briefing
+            .sections
+            .iter()
+            .map(|section| SectionChoice {
+                id: section.id.clone(),
+                title: section.title.clone(),
+            })
+            .collect(),
+        enabled_sections: settings.config.report.enabled_sections.clone(),
+        section_cursor: 0,
+        schedule: format!(
+            "{} {}",
+            settings.config.schedule.send_time, settings.config.schedule.timezone
+        ),
         telegram_token: settings
             .secrets
             .telegram
@@ -635,7 +853,10 @@ fn event_loop(
             return Ok(());
         }
         match wizard.step {
-            Step::Provider | Step::Search => handle_list_key(wizard, key.code)?,
+            Step::Provider | Step::Search | Step::Length | Step::Tone => {
+                handle_single_list(wizard, key.code)?
+            }
+            Step::Interests | Step::Sections => handle_multi_list(wizard, key.code)?,
             Step::Review => handle_review_key(wizard, key.code, base)?,
             Step::Pairing => handle_pairing_key(wizard, key.code, base)?,
             _ => handle_text_key(wizard, key.code)?,
@@ -643,18 +864,14 @@ fn event_loop(
     }
 }
 
-fn handle_list_key(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
+fn handle_single_list(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
+    let (length, index) = match wizard.step {
+        Step::Provider => (PRESETS.len(), &mut wizard.preset_idx),
+        Step::Length => (LENGTH_OPTIONS.len(), &mut wizard.length_idx),
+        Step::Tone => (TONE_OPTIONS.len(), &mut wizard.tone_idx),
+        _ => (SEARCH_LABELS.len(), &mut wizard.search_idx),
+    };
     let is_provider = wizard.step == Step::Provider;
-    let length = if is_provider {
-        PRESETS.len()
-    } else {
-        SEARCH_LABELS.len()
-    };
-    let index = if is_provider {
-        &mut wizard.preset_idx
-    } else {
-        &mut wizard.search_idx
-    };
     match code {
         KeyCode::Up | KeyCode::Char('k') => *index = index.saturating_sub(1),
         KeyCode::Down | KeyCode::Char('j') => *index = (*index + 1).min(length - 1),
@@ -679,12 +896,67 @@ fn handle_list_key(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
     Ok(())
 }
 
+fn handle_multi_list(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
+    let topics = wizard.step == Step::Interests;
+    let length = if topics {
+        TOPICS.len()
+    } else {
+        wizard.sections.len()
+    };
+    if length == 0 {
+        wizard.form_error = Some("No sections are defined in briefing.toml".into());
+        return Ok(());
+    }
+    let cursor = if topics {
+        &mut wizard.topic_cursor
+    } else {
+        &mut wizard.section_cursor
+    };
+    match code {
+        KeyCode::Up | KeyCode::Char('k') => *cursor = cursor.saturating_sub(1),
+        KeyCode::Down | KeyCode::Char('j') => *cursor = (*cursor + 1).min(length - 1),
+        KeyCode::Char(' ') => {
+            if topics {
+                let label = TOPICS[*cursor].to_string();
+                if let Some(index) = wizard.interests.iter().position(|item| item == &label) {
+                    wizard.interests.remove(index);
+                } else {
+                    wizard.interests.push(label);
+                }
+            } else {
+                let id = wizard.sections[*cursor].id.clone();
+                if let Some(index) = wizard.enabled_sections.iter().position(|item| item == &id) {
+                    wizard.enabled_sections.remove(index);
+                } else {
+                    wizard.enabled_sections.push(id);
+                }
+            }
+            wizard.form_error = None;
+        }
+        KeyCode::Enter => {
+            if !topics && wizard.enabled_sections.is_empty() {
+                wizard.form_error = Some("Keep at least one section enabled".into());
+            } else {
+                wizard.form_error = None;
+                wizard.step = wizard.step.next();
+            }
+        }
+        KeyCode::Esc => wizard.step = wizard.step.previous(),
+        _ => {}
+    }
+    Ok(())
+}
+
 fn handle_text_key(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
     match code {
         KeyCode::Char(ch) => match wizard.step {
             Step::Model => wizard.model.push(ch),
             Step::BaseUrl => wizard.base_url.push(ch),
             Step::ApiKey => wizard.api_key.push(ch),
+            Step::Region => wizard.region.push(ch),
+            Step::Language => wizard.language.push(ch),
+            Step::Avoid => wizard.avoid.push(ch),
+            Step::Schedule => wizard.schedule.push(ch),
             Step::Telegram => wizard.telegram_token.push(ch),
             _ => {}
         },
@@ -698,6 +970,18 @@ fn handle_text_key(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
             Step::ApiKey => {
                 wizard.api_key.pop();
             }
+            Step::Region => {
+                wizard.region.pop();
+            }
+            Step::Language => {
+                wizard.language.pop();
+            }
+            Step::Avoid => {
+                wizard.avoid.pop();
+            }
+            Step::Schedule => {
+                wizard.schedule.pop();
+            }
             Step::Telegram => {
                 wizard.telegram_token.pop();
             }
@@ -706,27 +990,50 @@ fn handle_text_key(wizard: &mut Wizard, code: KeyCode) -> Result<()> {
         KeyCode::Enter => {
             wizard.form_error = None;
             let error = match wizard.step {
-                Step::Model if wizard.model.trim().is_empty() => Some("Model cannot be empty"),
+                Step::Model if wizard.model.trim().is_empty() => {
+                    Some("Model cannot be empty".to_string())
+                }
                 Step::BaseUrl
                     if !wizard.base_url.starts_with("http://")
                         && !wizard.base_url.starts_with("https://") =>
                 {
-                    Some("Base URL must start with http:// or https://")
+                    Some("Base URL must start with http:// or https://".to_string())
                 }
-                Step::ApiKey if wizard.api_key.trim().is_empty() => {
-                    Some("Enter an API key (it is stored in secrets.toml, never Telegram)")
+                Step::ApiKey if wizard.api_key.trim().is_empty() => Some(
+                    "Enter an API key (it is stored in secrets.toml, never Telegram)".to_string(),
+                ),
+                Step::Region if !valid_region(&wizard.region) => {
+                    Some("Region must be a short label such as AU, Melbourne or Global".to_string())
                 }
+                Step::Language if !valid_language(&wizard.language) => {
+                    Some("Language must be a tag such as en-AU, fr or es-ES".to_string())
+                }
+                Step::Avoid => match check_list(&split_list(&wizard.avoid)) {
+                    Ok(()) => None,
+                    Err(error) => Some(error.to_string()),
+                },
+                Step::Schedule => match normalize_schedule(&wizard.schedule) {
+                    Ok(value) => {
+                        wizard.schedule = value;
+                        None
+                    }
+                    Err(error) => Some(error.to_string()),
+                },
                 Step::Telegram if wizard.telegram_token.trim().is_empty() => {
-                    Some("Enter the bot token from @BotFather")
+                    Some("Enter the bot token from @BotFather".to_string())
                 }
                 _ => None,
             };
             if let Some(error) = error {
-                wizard.form_error = Some(error.to_string());
+                wizard.form_error = Some(error);
             } else {
                 wizard.model = wizard.model.trim().to_string();
                 wizard.base_url = wizard.base_url.trim().trim_end_matches('/').to_string();
                 wizard.api_key = wizard.api_key.trim().to_string();
+                wizard.region = wizard.region.trim().to_string();
+                wizard.language = wizard.language.trim().to_string();
+                wizard.avoid = wizard.avoid.trim().to_string();
+                wizard.schedule = wizard.schedule.trim().to_string();
                 wizard.telegram_token = wizard.telegram_token.trim().to_string();
                 wizard.step = wizard.step.next();
                 if wizard.step == Step::Pairing && wizard.pairing_rx.is_none() {
@@ -1092,6 +1399,61 @@ fn receive_pairing(wizard: &mut Wizard, base: &Settings) {
     }
 }
 
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn check_list(items: &[String]) -> Result<()> {
+    if items.len() > 12 {
+        bail!("use at most 12 comma-separated items");
+    }
+    for item in items {
+        if item.chars().count() > 80 {
+            bail!("each item must be 80 characters or fewer");
+        }
+    }
+    Ok(())
+}
+
+fn valid_region(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && value.chars().count() <= 64
+        && value
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | ' ' | '/' | ','))
+}
+
+fn valid_language(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && value.chars().count() <= 32
+        && value
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+}
+
+fn normalize_schedule(value: &str) -> Result<String> {
+    let mut parts = value.split_whitespace();
+    let time = parts
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("use HH:MM and a timezone"))?;
+    parse_send_time(time)?;
+    let timezone = parts
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("use HH:MM Area/City, e.g. 10:00 Australia/Melbourne"))?;
+    parse_timezone(timezone)?;
+    if parts.next().is_some() {
+        bail!("use HH:MM Area/City, e.g. 10:00 Australia/Melbourne");
+    }
+    Ok(format!("{time} {timezone}"))
+}
+
 fn build_settings(wizard: &Wizard, base: &Settings) -> Result<Settings> {
     let mut settings = base.clone();
     let preset = &PRESETS[wizard.preset_idx];
@@ -1099,6 +1461,19 @@ fn build_settings(wizard: &Wizard, base: &Settings) -> Result<Settings> {
     settings.config.llm.base_url = wizard.base_url.trim().trim_end_matches('/').to_string();
     settings.config.llm.model = wizard.model.trim().to_string();
     settings.config.search.provider = SEARCH_LABELS[wizard.search_idx].0.to_string();
+    settings.config.region = wizard.region.trim().to_string();
+    settings.config.language = wizard.language.trim().to_string();
+    settings.config.interests = wizard.interests.clone();
+    settings.config.avoid = split_list(&wizard.avoid);
+    settings.config.report.length = LENGTH_OPTIONS[wizard.length_idx].0.to_string();
+    settings.config.report.tone = TONE_OPTIONS[wizard.tone_idx].0.to_string();
+    settings.config.report.enabled_sections = wizard.enabled_sections.clone();
+    let schedule = normalize_schedule(&wizard.schedule)?;
+    let mut parts = schedule.split_whitespace();
+    if let (Some(time), Some(timezone)) = (parts.next(), parts.next()) {
+        settings.config.schedule.send_time = time.to_string();
+        settings.config.schedule.timezone = timezone.to_string();
+    }
     settings.config.llm.thinking = if wizard.base_url.contains("deepseek.com") {
         Some("disabled".to_string())
     } else {
@@ -1140,13 +1515,21 @@ fn draw(frame: &mut ratatui::Frame<'_>, wizard: &Wizard, base: &Settings) {
     .areas(frame.area());
 
     let title = format!(
-        " Newsy setup  step {}/8  {} ",
+        " Newsy setup  step {}/16  {} ",
         wizard.step.number(),
         match wizard.step {
             Step::Provider => "model provider",
             Step::Model => "model",
             Step::BaseUrl => "endpoint",
             Step::ApiKey => "API key",
+            Step::Region => "region",
+            Step::Language => "language",
+            Step::Interests => "interests",
+            Step::Avoid => "what to skip",
+            Step::Length => "briefing length",
+            Step::Tone => "tone",
+            Step::Sections => "sections",
+            Step::Schedule => "schedule",
             Step::Search => "search",
             Step::Telegram => "telegram",
             Step::Pairing => "pairing",
@@ -1226,6 +1609,139 @@ fn draw(frame: &mut ratatui::Frame<'_>, wizard: &Wizard, base: &Settings) {
             Line::from(mask(&wizard.api_key)),
             Line::from(""),
             Line::from(format!("Key hint: {}", PRESETS[wizard.preset_idx].hint)),
+        ],
+        Step::Region => vec![
+            Line::from("Where should local and regional news focus?"),
+            Line::from("Examples: AU, Melbourne, New York, Global."),
+            Line::from(""),
+            Line::from(wizard.region.clone()),
+        ],
+        Step::Language => vec![
+            Line::from("What language should the briefing be written in?"),
+            Line::from("Use a BCP-47 tag. Examples: en-AU, en, fr, es-ES."),
+            Line::from(""),
+            Line::from(wizard.language.clone()),
+        ],
+        Step::Interests => {
+            let mut lines = vec![
+                Line::from("What do you care about? Space toggles; pick as many as you like."),
+                Line::from("These prioritise coverage; major news is never ignored."),
+                Line::from(""),
+            ];
+            for (index, topic) in TOPICS.iter().enumerate() {
+                let active = wizard.interests.iter().any(|item| item == topic);
+                let marker = if active { "[x]" } else { "[ ]" };
+                let prefix = if index == wizard.topic_cursor {
+                    "> "
+                } else {
+                    "  "
+                };
+                let style = if index == wizard.topic_cursor {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(prefix, Style::default().fg(Color::Cyan)),
+                    Span::styled(format!("{marker} {topic}"), style),
+                ]));
+            }
+            lines
+        }
+        Step::Avoid => vec![
+            Line::from("Anything you do not want? Comma-separated, optional."),
+            Line::from("Examples: celebrity gossip, sports results, crypto price talk."),
+            Line::from(""),
+            Line::from(wizard.avoid.clone()),
+        ],
+        Step::Length => {
+            let mut lines = vec![
+                Line::from("How long should the daily briefing be?"),
+                Line::from(""),
+            ];
+            for (index, (_, label)) in LENGTH_OPTIONS.iter().enumerate() {
+                let active = index == wizard.length_idx;
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        if active { "> " } else { "  " },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(
+                        *label,
+                        if active {
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default()
+                        },
+                    ),
+                ]));
+            }
+            lines
+        }
+        Step::Tone => {
+            let mut lines = vec![Line::from("What tone should it use?"), Line::from("")];
+            for (index, (_, label)) in TONE_OPTIONS.iter().enumerate() {
+                let active = index == wizard.tone_idx;
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        if active { "> " } else { "  " },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(
+                        *label,
+                        if active {
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default()
+                        },
+                    ),
+                ]));
+            }
+            lines
+        }
+        Step::Sections => {
+            let mut lines = vec![
+                Line::from("Which sections should run each day? Space toggles."),
+                Line::from(""),
+            ];
+            for (index, section) in wizard.sections.iter().enumerate() {
+                let active = wizard
+                    .enabled_sections
+                    .iter()
+                    .any(|item| item == &section.id);
+                let marker = if active { "[x]" } else { "[ ]" };
+                let prefix = if index == wizard.section_cursor {
+                    "> "
+                } else {
+                    "  "
+                };
+                let style = if index == wizard.section_cursor {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(prefix, Style::default().fg(Color::Cyan)),
+                    Span::styled(format!("{marker} {}", section.title), style),
+                ]));
+            }
+            lines
+        }
+        Step::Schedule => vec![
+            Line::from("When should the daily briefing arrive?"),
+            Line::from("Use HH:MM followed by an IANA timezone."),
+            Line::from(""),
+            Line::from(wizard.schedule.clone()),
+            Line::from(""),
+            Line::from("Example: 10:00 Australia/Melbourne"),
         ],
         Step::Search => {
             let mut lines = vec![
@@ -1313,12 +1829,31 @@ fn draw(frame: &mut ratatui::Frame<'_>, wizard: &Wizard, base: &Settings) {
                         .unwrap_or_else(|| "not paired".into())
                 )),
                 Line::from(format!(
-                    "Schedule: {} {} | Region: {} | Language: {}",
-                    base.config.schedule.send_time,
-                    base.config.schedule.timezone,
-                    base.config.region,
-                    base.config.language
+                    "Region: {} | Language: {}",
+                    wizard.region, wizard.language
                 )),
+                Line::from(format!(
+                    "Interests: {}",
+                    if wizard.interests.is_empty() {
+                        "general news".to_string()
+                    } else {
+                        wizard.interests.join(", ")
+                    }
+                )),
+                Line::from(format!(
+                    "Skip: {}",
+                    if wizard.avoid.trim().is_empty() {
+                        "nothing specific".to_string()
+                    } else {
+                        wizard.avoid.clone()
+                    }
+                )),
+                Line::from(format!(
+                    "Length: {} | Tone: {}",
+                    LENGTH_OPTIONS[wizard.length_idx].0, TONE_OPTIONS[wizard.tone_idx].0
+                )),
+                Line::from(format!("Sections: {}", wizard.enabled_sections.join(", "))),
+                Line::from(format!("Schedule: {}", wizard.schedule)),
                 Line::from(""),
             ];
             if wizard.checking {
@@ -1351,7 +1886,12 @@ fn draw(frame: &mut ratatui::Frame<'_>, wizard: &Wizard, base: &Settings) {
         ))
     } else {
         Line::from(match wizard.step {
-            Step::Provider | Step::Search => "up/down select   enter next   esc back",
+            Step::Provider | Step::Search | Step::Length | Step::Tone => {
+                "up/down select   enter next   esc back"
+            }
+            Step::Interests | Step::Sections => {
+                "up/down move   space toggle   enter next   esc back"
+            }
             Step::Review => "s save   t retest   b back   q quit",
             Step::Pairing => "enter start/retry pairing   s skip   esc back",
             _ => "enter next   esc back   ctrl-c quit",

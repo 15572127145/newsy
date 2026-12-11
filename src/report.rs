@@ -100,6 +100,41 @@ impl Briefing {
     }
 }
 
+pub fn reader_profile(config: &Config) -> String {
+    let interests = if config.interests.is_empty() {
+        "General news: the day's most consequential stories.".to_string()
+    } else {
+        config.interests.join("; ")
+    };
+    let avoid = if config.avoid.is_empty() {
+        "Nothing specific.".to_string()
+    } else {
+        config.avoid.join("; ")
+    };
+    let length = match config.report.length.as_str() {
+        "short" => "Short: under 600 words, 1-2 sentences per story, only the strongest stories.",
+        "deep" => {
+            "Deep: 1200-1500 words, 3-4 sentences per story, more context on causes and consequences."
+        }
+        _ => "Standard: about 900 words, 2-3 sentences per story.",
+    };
+    let tone = match config.report.tone.as_str() {
+        "neutral" => {
+            "Neutral and factual. State what happened and why it matters without adjectives or opinion."
+        }
+        "conversational" => {
+            "Conversational but precise: plain wording, short sentences, no hype or slang."
+        }
+        _ => {
+            "Analytical: explain why each story matters, what is known and what remains uncertain."
+        }
+    };
+    format!(
+        "- Region: {}\n- Output language: {}\n- Priorities: {}\n- Keep out: {}\n- Length: {}\n- Tone: {}",
+        config.region, config.language, interests, avoid, length, tone
+    )
+}
+
 pub fn system_prompt(briefing: &Briefing, config: &Config) -> String {
     let sections = briefing
         .enabled(config)
@@ -115,7 +150,7 @@ pub fn system_prompt(briefing: &Briefing, config: &Config) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "{}\n\nEditorial rules:\n{}\n\nEnabled sections, in order:\n{}\n\nReport format (use this exactly):\n\
+        "{}\n\nEditorial rules:\n{}\n\nReader profile:\n{}\n\nUse the priorities to choose among the day's news. Never omit a major development just because it is outside the list. \n\nEnabled sections, in order:\n{}\n\nReport format (use this exactly):\n\
 # Morning Briefing - <weekday day month year>\n\
 ## <Section title>\n\
 ### [Story headline](https://source.example/article)\n\
@@ -134,6 +169,7 @@ Do not call send_report until you have checked the briefing against the rules. \
 You have at most {} tool calls and {} total tokens; spend them on reading, not on repeated searches.",
         briefing.prompt.system.trim(),
         briefing.prompt.rules.trim(),
+        reader_profile(config),
         sections,
         config.limits.max_batch_pages,
         config.limits.tool_calls,
@@ -661,6 +697,25 @@ instruction = "i"
         assert!(html.contains("<a href=\"https://example.com/a?x=1&amp;y=2\">A &amp; B</a>"));
         assert!(html.contains("<b>bold</b> &amp; &lt;tag&gt;"));
         assert!(!html.contains("<tag>"));
+    }
+
+    #[test]
+    fn reader_profile_reaches_the_prompt() {
+        let mut config = Config {
+            interests: vec!["climate".into(), "markets".into()],
+            avoid: vec!["celebrity gossip".into()],
+            ..Config::default()
+        };
+        config.report.length = "deep".into();
+        config.report.tone = "neutral".into();
+        let profile = reader_profile(&config);
+        assert!(profile.contains("climate; markets"));
+        assert!(profile.contains("celebrity gossip"));
+        assert!(profile.contains("1200-1500"));
+        assert!(profile.contains("Neutral and factual"));
+        let prompt = system_prompt(&briefing(), &config);
+        assert!(prompt.contains("Reader profile"));
+        assert!(prompt.contains("climate; markets"));
     }
 
     #[test]
