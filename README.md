@@ -13,6 +13,9 @@ It is a single Rust binary. The Telegram bot, the scheduler and the research
 agent run in one long-lived process. Setup is a terminal wizard; day-to-day
 control is the bot.
 
+Full install, Docker, systemd, update and troubleshooting steps:
+[INSTALL.md](INSTALL.md).
+
 - **Researches, not just summarises.** The model calls `web_search`,
   `fetch_page` and `fetch_pages`, then writes from the pages it actually read.
 - **Bounded.** Hard limits on tool calls, tokens and wall-clock time.
