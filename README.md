@@ -9,10 +9,10 @@
   <br>
   <a href="https://github.com/15572127145/newsy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/15572127145/newsy/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/15572127145/newsy/actions/workflows/release.yml"><img alt="Release" src="https://github.com/15572127145/newsy/actions/workflows/release.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-22c55e.svg"></a>
-  <a href="https://github.com/15572127145/newsy"><img alt="Rust 1.88+" src="https://img.shields.io/badge/rust-1.88%2B-f97316.svg?logo=rust&amp;logoColor=white"></a>
-  <a href="https://github.com/15572127145/newsy/pkgs/container/newsy"><img alt="Docker" src="https://img.shields.io/badge/ghcr.io-newsy-0ea5e9.svg?logo=docker&amp;logoColor=white"></a>
-  <a href="#telegram-commands"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-bot-26a5e4.svg?logo=telegram&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-22c55e.svg?style=flat-square"></a>
+  <a href="https://github.com/15572127145/newsy"><img alt="Rust 1.88+" src="https://img.shields.io/badge/rust-1.88%2B-f97316.svg?style=flat-square&amp;logo=rust&amp;logoColor=white"></a>
+  <a href="https://github.com/15572127145/newsy/pkgs/container/newsy"><img alt="Docker" src="https://img.shields.io/badge/ghcr.io-newsy-0ea5e9.svg?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
+  <a href="#telegram-commands"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-bot-26a5e4.svg?style=flat-square&amp;logo=telegram&amp;logoColor=white"></a>
   <br>
   <br>
   <a href="#quick-start">Quick start</a> ·
@@ -31,6 +31,12 @@ Telegram chat. You can reply to any story to ask a follow-up question.
 It is not a headline summariser. The model plans searches, calls real tools,
 reads extracted article text, and writes from the evidence it collected. A hard
 budget keeps a run from turning into an expensive loop.
+
+<p align="center">
+  <img src="assets/newsy-delivery.svg" alt="Example Newsy briefing in Telegram" width="720">
+  <br>
+  <sub>Example delivery. Content is illustrative.</sub>
+</p>
 
 ## At a glance
 
@@ -320,6 +326,20 @@ Telegram.
 - Input and output tokens are recorded per run. `newsy run-once --dry-run`
   prints the estimate; real runs add it to the report footer and `/cost`.
 
+## What Newsy is not
+
+- **Not a real-time wire.** It runs on a daily schedule, or when you send
+  `/now`. It is a briefing, not a live ticker.
+- **Not a complete archive.** It searches a 24-hour window. Older context is
+  used only to understand a current story.
+- **Not a replacement for reading.** Every story links to the reporting it came
+  from. Follow the link when the detail matters.
+- **Not independent of Telegram.** Telegram is the control surface and the
+  primary delivery channel. The service cannot be run without it.
+- **Not infallible.** It cross-checks and flags uncertainty, but a model can
+  still make a mistake. The prompt forbids invented quotes and sources; the
+  links are there so you can check.
+
 ## Deploy
 
 - [INSTALL.md](INSTALL.md) covers Docker, prebuilt binaries, source builds,
@@ -367,6 +387,20 @@ it in `ProviderKind` and the factory, then adding a setup preset and a contract
 test. Adding a delivery channel means implementing `DeliveryChannel` in
 `src/delivery/` and wiring it into `deliver_settings()`. See
 [AGENTS.md](AGENTS.md) for the internal conventions.
+
+## Contributing
+
+Issues and pull requests are welcome. The useful loop is:
+
+```bash
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+```
+
+Read [AGENTS.md](AGENTS.md) for module boundaries, migration rules and the
+provider/adapter conventions. New providers need a contract test; new delivery
+channels must respect message limits and record message ids for replies.
 
 ## Security
 
