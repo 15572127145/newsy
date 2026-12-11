@@ -1,0 +1,73 @@
+# Example Newsy configuration.
+#
+# `newsy setup` writes this file for you. Copy it to
+# $NEWSY_HOME/config.toml only if you are configuring by hand.
+# Secrets belong in secrets.toml or the NEWSY_* environment variables.
+
+schema_version = 1
+
+# Where local news happens and what language the briefing uses.
+region = "AU"
+language = "en-AU"
+
+# Topics used to prioritise coverage. These do not suppress major news.
+interests = ["politics", "business and markets", "technology and AI", "climate"]
+
+# Optional. Applied only when a story is not essential context for something larger.
+avoid = ["celebrity gossip", "routine sports results"]
+
+briefing_file = "briefing.toml"
+
+[schedule]
+timezone = "Australia/Melbourne"
+send_time = "10:00"
+paused = false
+
+[report]
+enabled_sections = ["top", "local", "world", "business", "tech", "long_read"]
+length = "standard"      # short | standard | deep
+tone = "analytical"      # neutral | analytical | conversational
+
+[llm]
+provider = "openai_compatible"   # openai_compatible | anthropic | gemini
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+max_output_tokens = 4096
+temperature = 0.2
+thinking = "disabled"            # DeepSeek only; omit for other providers
+
+# Update these to your provider's current rates. /cost and the report footer
+# are estimates based on these numbers.
+pricing = { input_per_mtok = 0.28, output_per_mtok = 0.42 }
+
+[search]
+provider = "rss"                 # rss | gdelt | rss+gdelt
+max_results = 12
+
+# Omit feeds to use the bundled publisher list.
+# [[search.feeds]]
+# name = "My Local Paper"
+# url = "https://example.com/feed.xml"
+# category = "local"
+
+[limits]
+tool_calls = 24
+total_tokens = 60000
+max_model_turns = 14
+run_timeout_secs = 240
+fetch_concurrency = 4
+fetch_timeout_secs = 12
+article_max_chars = 8000
+per_domain_delay_ms = 1000
+max_fetch_bytes = 3000000
+followup_tool_calls = 8
+followup_tokens = 20000
+max_batch_pages = 8
+
+[delivery.telegram]
+# Written by `newsy setup` or `newsy pair`.
+# paired_chat_id = 123456789
+# paired_user_id = 123456789
+
+[delivery.webhook]
+enabled = false
