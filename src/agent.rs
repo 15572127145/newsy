@@ -126,6 +126,8 @@ impl Agent {
         let mut report_check: Option<ReportCheck> = None;
         let mut report_markdown: Option<String> = None;
         let mut report_attempts = 0usize;
+        let mut fact_checked = false;
+        let mut extra_warnings: Vec<String> = Vec::new();
         let mut empty_turns = 0usize;
         let mut forced_announced = false;
 
@@ -247,9 +249,29 @@ Keep it short and only include verified stories.",
                                     check.errors.join("; ")
                                 );
                             }
+                            if self.deps.settings.config.report.fact_check && !fact_checked {
+                                if budget.remaining_tokens() > (budget.max_tokens / 6).max(3000) {
+                                    fact_checked = true;
+                                    tracing::info!("fact-check pass requested");
+                                    messages.push(Message::tool(
+                                        "send_report",
+                                        &call.id,
+                                        json!({
+                                            "status": "fact_check_required",
+                                            "instructions": "Your draft passed structural validation. Do one real fact-check pass before delivery. For every story, list the material claims and the fetched source or sources that support them. Verify numbers, names, dates and quotes against the page text you read, not against a headline or snippet. Check that each story is inside the 24-hour window and that each link was actually fetched. Identify anything single-sourced, disputed or not present in the article. Use web_search or fetch_page now if something needs checking. Then call send_report again with the corrected markdown. If the draft is correct, resubmit it unchanged. Do not add filler."
+                                        })
+                                        .to_string(),
+                                    ));
+                                    continue;
+                                }
+                                extra_warnings.push(
+                                    "fact-check pass skipped: token budget was too low".to_string(),
+                                );
+                            }
                             tracing::info!(
                                 warnings = check.warnings.len(),
                                 stories = check.stories.len(),
+                                fact_checked,
                                 "report accepted"
                             );
                             report_check = Some(check);
@@ -311,6 +333,7 @@ Keep it short and only include verified stories.",
                 .iter()
                 .map(|error| format!("validation error: {error}")),
         );
+        warnings.extend(extra_warnings);
         let cost_micros = estimate_cost_micros(
             budget.usage,
             self.deps.settings.config.llm.pricing.input_per_mtok,
@@ -452,7 +475,7 @@ Keep it short and only include verified stories.",
             },
             ToolSpec {
                 name: "send_report".into(),
-                description: "Deliver the finished markdown briefing and end the run. Call exactly once, after reading and checking sources.".into(),
+                description: "Submit the finished markdown briefing. The first submission triggers one fact-check pass; resolve any issues and submit the corrected report again to deliver.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

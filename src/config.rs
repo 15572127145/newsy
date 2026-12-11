@@ -108,6 +108,13 @@ pub struct ReportConfig {
     /// neutral | analytical | conversational
     #[serde(default = "default_tone")]
     pub tone: String,
+    /// Require one model-driven fact-check pass before delivery.
+    #[serde(default = "default_true")]
+    pub fact_check: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_length() -> String {
@@ -127,6 +134,7 @@ impl Default for ReportConfig {
             enabled_sections: default_sections(),
             length: default_length(),
             tone: default_tone(),
+            fact_check: true,
         }
     }
 }
@@ -773,6 +781,7 @@ mod tests {
         settings.validate().unwrap();
         assert_eq!(settings.config.schedule.send_time, "10:00");
         assert_eq!(settings.config.schedule.timezone, "Australia/Melbourne");
+        assert!(settings.config.report.fact_check);
     }
 
     #[test]

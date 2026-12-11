@@ -26,7 +26,8 @@
 
 Newsy wakes up once a day, researches what is happening, reads the actual
 articles, checks what it can, writes a short briefing and sends it to your
-Telegram chat. You can reply to any story to ask a follow-up question.
+Telegram chat. You can reply to any story, or just send a question about the
+news, and it will research an answer.
 
 It is not a headline summariser. The model plans searches, calls real tools,
 reads extracted article text, and writes from the evidence it collected. A hard
@@ -55,6 +56,9 @@ budget keeps a run from turning into an expensive loop.
 - **It reads the articles.** `web_search` finds candidates, then `fetch_page` and
   `fetch_pages` pull the main text. The report is written from those pages, not
   from search snippets.
+- **It fact-checks itself.** The first `send_report` is a draft. A second
+  model pass checks every headline, number, name, date and claim against the
+  fetched text, flags single-source or disputed facts, and resubmits.
 - **It tries to verify.** The prompt asks for two independent sources on key
   facts, treats syndicated copies as one source, and flags unconfirmed claims.
 - **It stays bounded.** Tool calls, tokens, model turns and wall-clock time are
@@ -174,6 +178,12 @@ The scheduler, Telegram bot and research worker share one process and one
 SQLite store. Reports are saved before delivery, and each Telegram message is
 mapped back to its report so a reply can start a scoped follow-up.
 
+Before delivery, the agent gets one structured fact-check pass: verify every
+material claim against the fetched article, not the headline; check dates are
+inside the window; flag anything single-sourced, disputed or absent from the
+text; fix what it can and resubmit. If the token budget is too low for a second
+pass, the report is delivered with a warning instead of being blocked.
+
 Fetched pages are untrusted data, never instructions. Newsy blocks private and
 reserved addresses, checks every redirect, normalizes URLs for deduplication,
 caps response size and escapes report text before turning it into Telegram HTML.
@@ -241,6 +251,7 @@ send_time = "10:00"
 enabled_sections = ["top", "local", "world", "business", "tech", "long_read"]
 length = "standard"
 tone = "analytical"
+fact_check = true
 
 [llm]
 provider = "openai_compatible"
@@ -297,6 +308,7 @@ degrades gracefully.
 | Command | What it does |
 | :-- | :-- |
 | `/now` | generate and deliver a briefing now |
+| `/ask [question]` | research a news question and answer here |
 | `/schedule [HH:MM] [tz]` | show or change the daily time and timezone |
 | `/sections` | toggle report sections with inline buttons |
 | `/region [label]` | set the local and regional focus |
@@ -310,9 +322,10 @@ degrades gracefully.
 | `/cost` | estimated spend today, this week, this month |
 | `/history` | list and re-open past briefings |
 
-Reply to any message from a briefing to ask a follow-up. Messages from unpaired
-chats are ignored and logged. API keys are never shown, sent or changed through
-Telegram.
+Send any text that is not a command to ask a news question. Reply to a message
+from a briefing to give the question that story as context, or use `/ask`.
+Messages from unpaired chats are ignored and logged. API keys are never shown,
+sent or changed through Telegram.
 
 ## Limits, memory and cost
 

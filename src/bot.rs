@@ -22,6 +22,7 @@ const HELP: &str = "\
 Newsy commands
 
 /now - generate a briefing now
+/ask [question] - research a news question and answer here
 /schedule [HH:MM] [timezone] - show or change the daily send time
 /sections - choose which report sections are included
 /region [label] - set the news region, e.g. AU or US
@@ -36,7 +37,8 @@ Newsy commands
 /cost - estimated spend today, this week and this month
 /history - list past briefings and re-open one
 
-Reply to any story in a briefing to ask a follow-up question.
+Send any question about the news here and I will research it. You can also
+reply to a story for context, or use /ask explicitly.
 API keys are never shown or changed here; run `newsy setup` on the host.";
 
 pub async fn run(app: Arc<App>, bot: Bot) -> Result<()> {
@@ -105,12 +107,8 @@ async fn handle_message(app: Arc<App>, bot: Bot, msg: Message) -> HandlerResult 
                 }
             }
             Ok(None) => {
-                send_text(
-                    &bot,
-                    chat_id,
-                    "Reply directly to a story in a Newsy briefing and I'll research it.",
-                )
-                .await?;
+                let context = latest_report_context(&app).await;
+                enqueue_question(&app, &bot, chat_id, text.to_string(), context).await?;
             }
             Err(error) => {
                 tracing::warn!(error = %error, "could not look up replied message");
@@ -354,6 +352,45 @@ fn parse_command(text: &str) -> Option<(String, String)> {
     }
     let args = parts.next().unwrap_or("").trim().to_string();
     Some((name, args))
+}
+
+async fn latest_report_context(app: &App) -> String {
+    let Ok(history) = app.store.history(1).await else {
+        return String::new();
+    };
+    let Some(summary) = history.into_iter().next() else {
+        return String::new();
+    };
+    match app.store.get_report(summary.id).await {
+        Ok(Some(report)) => report.markdown.chars().take(4000).collect(),
+        _ => String::new(),
+    }
+}
+
+async fn enqueue_question(
+    app: &App,
+    bot: &Bot,
+    chat_id: i64,
+    question: String,
+    context: String,
+) -> Result<()> {
+    if question.trim().is_empty() {
+        return send_text(bot, chat_id, "Send a question and I'll research it.").await;
+    }
+    if app.enqueue(Job::Followup {
+        chat_id,
+        question,
+        context,
+    }) {
+        send_text(bot, chat_id, "Researching that. I'll answer here shortly.").await
+    } else {
+        send_text(
+            bot,
+            chat_id,
+            "I'm busy with another run. Try again in a minute.",
+        )
+        .await
+    }
 }
 
 fn split_list(value: &str) -> Vec<String> {

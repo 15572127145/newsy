@@ -19,6 +19,8 @@ or use the fixtures in `tests/fixtures/`.
 ## Layout
 
 - `src/agent.rs` — tool loop, budgets, evidence index, report/follow-up runs.
+  The first valid `send_report` is held for a fact-check round; the second
+  submission is accepted. Keep the mock tests' extra turn in sync.
 - `src/llm/` — `LlmProvider` trait and three wire adapters. Provider-specific
   replay fields (`reasoning_content`) live in `LlmTurn.replay`.
 - `src/search/` — RSS/Atom feeds, GDELT, composite. RSS snapshot is cached per

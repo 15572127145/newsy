@@ -258,9 +258,10 @@ newsy run-once --dry-run  # research and print only
 newsy config check        # validate everything
 ```
 
-Bot commands: `/now`, `/schedule`, `/sections`, `/region`, `/language`,
+Bot commands: `/now`, `/ask`, `/schedule`, `/sections`, `/region`, `/language`,
 `/interests`, `/length`, `/tone`, `/preferences`, `/pause`, `/resume`,
-`/status`, `/cost`, `/history`. Reply to a story to ask a follow-up.
+`/status`, `/cost`, `/history`. Send any question about the news, or reply to a
+story to give it context. Reports get one fact-check pass before delivery.
 
 ## Updating
 

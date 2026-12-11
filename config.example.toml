@@ -27,6 +27,7 @@ paused = false
 enabled_sections = ["top", "local", "world", "business", "tech", "long_read"]
 length = "standard"      # short | standard | deep
 tone = "analytical"      # neutral | analytical | conversational
+fact_check = true        # one model-driven fact-check pass before delivery
 
 [llm]
 provider = "openai_compatible"   # openai_compatible | anthropic | gemini

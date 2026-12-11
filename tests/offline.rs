@@ -17,6 +17,7 @@ use newsy::store::Store;
 
 struct MockLlm {
     turns: Mutex<VecDeque<LlmTurn>>,
+    requests: Arc<Mutex<Vec<LlmRequest>>>,
 }
 
 #[async_trait]
@@ -27,7 +28,8 @@ impl LlmProvider for MockLlm {
     fn model(&self) -> &str {
         "mock-model"
     }
-    async fn complete(&self, _request: LlmRequest) -> Result<LlmTurn, LlmError> {
+    async fn complete(&self, request: LlmRequest) -> Result<LlmTurn, LlmError> {
+        self.requests.lock().unwrap().push(request);
         self.turns
             .lock()
             .unwrap()
@@ -126,7 +128,12 @@ async fn setup(
     tool_calls: usize,
     tokens: u64,
     max_turns: usize,
-) -> (tempfile::TempDir, Agent, Settings) {
+) -> (
+    tempfile::TempDir,
+    Agent,
+    Settings,
+    Arc<Mutex<Vec<LlmRequest>>>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::for_home(dir.path());
     let mut settings = Settings::load_with_env(paths.clone(), |_| None).unwrap();
@@ -144,24 +151,27 @@ async fn setup(
         max_bytes: 100_000,
     })
     .unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
     let deps = AgentDeps {
         settings: settings.clone(),
         store,
         llm: Arc::new(MockLlm {
             turns: Mutex::new(turns.into()),
+            requests: requests.clone(),
         }),
         search: Arc::new(MockSearch),
         fetcher,
         briefing,
     };
-    (dir, Agent::new(deps), settings)
+    (dir, Agent::new(deps), settings, requests)
 }
 
 #[tokio::test]
 async fn dry_run_style_report_uses_search_and_send_report() {
-    let (_dir, agent, _settings) = setup(
+    let (_dir, agent, _settings, requests) = setup(
         vec![
             turn(vec![search_call()], ""),
+            turn(vec![send_report_call()], ""),
             turn(vec![send_report_call()], ""),
         ],
         6,
@@ -177,7 +187,7 @@ async fn dry_run_style_report_uses_search_and_send_report() {
         .await
         .unwrap();
     assert!(outcome.markdown.contains("A significant story"));
-    assert!(outcome.markdown.contains("Newsy | 2000 tokens"));
+    assert!(outcome.markdown.contains("Newsy | 3000 tokens"));
     assert_eq!(outcome.tool_calls, 1);
     assert!(
         outcome
@@ -185,11 +195,20 @@ async fn dry_run_style_report_uses_search_and_send_report() {
             .iter()
             .any(|w| w.contains("heading missing"))
     );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let review_sent = requests[2].messages.iter().any(|message| {
+        message.content.contains("fact_check_required") || message.content.contains("fact-check")
+    });
+    assert!(
+        review_sent,
+        "the first submission should trigger a fact-check pass"
+    );
 }
 
 #[tokio::test]
 async fn tool_budget_stops_a_runaway_agent() {
-    let (_dir, agent, _settings) = setup(
+    let (_dir, agent, _settings, _requests) = setup(
         vec![
             turn(vec![search_call()], ""),
             turn(vec![search_call()], ""),
@@ -212,7 +231,7 @@ async fn tool_budget_stops_a_runaway_agent() {
 
 #[tokio::test]
 async fn token_budget_is_enforced_before_the_model_call() {
-    let (_dir, agent, _settings) = setup(
+    let (_dir, agent, _settings, _requests) = setup(
         vec![
             turn(vec![search_call()], ""),
             turn(vec![send_report_call()], ""),
@@ -234,7 +253,7 @@ async fn token_budget_is_enforced_before_the_model_call() {
 
 #[tokio::test]
 async fn followup_returns_an_answer_without_a_report() {
-    let (_dir, agent, _settings) = setup(
+    let (_dir, agent, _settings, _requests) = setup(
         vec![turn(vec![], "It was confirmed by two independent outlets.")],
         4,
         10_000,
