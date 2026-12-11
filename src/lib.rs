@@ -10,6 +10,7 @@ pub mod config;
 pub mod delivery;
 pub mod fetch;
 pub mod llm;
+pub mod pair;
 pub mod report;
 pub mod scheduler;
 pub mod search;

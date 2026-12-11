@@ -162,6 +162,16 @@ impl Default for LlmConfig {
     }
 }
 
+impl ProviderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProviderKind::OpenAiCompatible => "openai_compatible",
+            ProviderKind::Anthropic => "anthropic",
+            ProviderKind::Gemini => "gemini",
+        }
+    }
+}
+
 impl LlmConfig {
     pub fn kind(&self) -> ProviderKind {
         match self.provider.to_ascii_lowercase().as_str() {

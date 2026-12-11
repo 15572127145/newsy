@@ -29,8 +29,10 @@ or use the fixtures in `tests/fixtures/`.
   splitting and markdown-to-HTML.
 - `src/store.rs` + `migrations/` — SQLite WAL. Add schema changes as a new
   migration; never edit an applied one.
-- `src/setup.rs` — blocking ratatui wizard; network checks run on background
-  threads so the UI stays responsive.
+- `src/setup.rs` — blocking ratatui wizard plus `setup --headless` line prompts.
+  Network checks run on background threads in the TUI so it stays responsive.
+- `src/pair.rs` — shared Telegram pairing (`newsy pair`, headless setup, TUI).
+  Telegram allows one long-poll consumer per token.
 - `src/service.rs` — watch channel of `Settings`, bounded job queue, worker.
 - `src/bot.rs` — authorisation first, then commands/callbacks.
 - `src/scheduler.rs` — `next_slot` DST rules; durable per-local-date claims.

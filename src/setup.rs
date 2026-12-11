@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Stdout};
+use std::io::{self, IsTerminal, Stdout, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -19,6 +19,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use serde_json::json;
 
 use crate::config::{Paths, ProviderKind, Settings};
+use crate::pair;
 use crate::report::Briefing;
 use crate::util::{pairing_code, parse_send_time, parse_timezone};
 
@@ -190,6 +191,309 @@ Inside Docker run it with a TTY: docker compose run --rm newsy setup"
         .await
         .context("setup task panicked")??;
     Ok(())
+}
+
+/// Non-TUI setup for SSH, Docker and headless hosts. It asks for the provider
+/// kind, endpoint, model and keys, tests them, pairs Telegram with a one-time
+/// code, and writes the same files as the TUI.
+pub async fn run_headless(paths: Paths) -> Result<()> {
+    tokio::task::spawn_blocking(move || headless_blocking(paths))
+        .await
+        .context("headless setup task panicked")?
+}
+
+fn headless_blocking(paths: Paths) -> Result<()> {
+    let interactive = io::stdin().is_terminal();
+    let mut settings = Settings::load(paths)?;
+    println!("Newsy headless setup");
+    println!("Data directory: {}\n", settings.paths.home.display());
+    if !interactive {
+        println!("No terminal on stdin: using current values and environment overrides.");
+    }
+
+    let current_kind = settings.config.llm.kind();
+    let kind_index = choose(
+        "Model provider",
+        &[
+            "OpenAI-compatible (DeepSeek, OpenAI, OpenRouter, Ollama, gateway)",
+            "Anthropic",
+            "Gemini",
+        ],
+        match current_kind {
+            ProviderKind::OpenAiCompatible => 0,
+            ProviderKind::Anthropic => 1,
+            ProviderKind::Gemini => 2,
+        },
+        interactive,
+    )?;
+    let kind = match kind_index {
+        1 => ProviderKind::Anthropic,
+        2 => ProviderKind::Gemini,
+        _ => ProviderKind::OpenAiCompatible,
+    };
+    let (preset_base, preset_model) = provider_preset(kind);
+    let current_base = settings.config.llm.base_url.trim();
+    let env_base = std::env::var("NEWSY_LLM_BASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let env_model = std::env::var("NEWSY_LLM_MODEL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let same_kind = current_kind == kind
+        && match kind {
+            ProviderKind::OpenAiCompatible => !current_base.is_empty(),
+            ProviderKind::Anthropic => current_base.contains("anthropic.com"),
+            ProviderKind::Gemini => current_base.contains("googleapis.com"),
+        };
+    let base_default = env_base.unwrap_or_else(|| {
+        if same_kind && !current_base.is_empty() {
+            settings.config.llm.base_url.clone()
+        } else {
+            preset_base.to_string()
+        }
+    });
+    let base_url = prompt("API base URL", &base_default, interactive)?;
+    let model_default = env_model.unwrap_or_else(|| {
+        if same_kind && !settings.config.llm.model.trim().is_empty() {
+            settings.config.llm.model.clone()
+        } else {
+            preset_model.to_string()
+        }
+    });
+    let model = prompt("Model", &model_default, interactive)?;
+    let key_hint = if settings.llm_key().is_ok() {
+        "leave blank to keep the existing key"
+    } else {
+        "required"
+    };
+    let api_key = prompt_secret(&format!("API key ({key_hint})"), interactive)?;
+    if !api_key.trim().is_empty() {
+        settings.secrets.llm.api_key = Some(api_key.trim().to_string());
+    }
+    settings.config.llm.provider = kind.as_str().to_string();
+    settings.config.llm.base_url = base_url.trim().trim_end_matches('/').to_string();
+    settings.config.llm.model = model.trim().to_string();
+    settings.config.llm.thinking = if settings.config.llm.base_url.contains("deepseek.com") {
+        Some("disabled".to_string())
+    } else {
+        None
+    };
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .context("create HTTP client")?;
+    let key = settings
+        .llm_key()
+        .context("an API key is required; set NEWSY_LLM_API_KEY or run with a terminal")?
+        .to_string();
+    let llm_check = check_llm(
+        &client,
+        kind.as_str(),
+        &settings.config.llm.base_url,
+        &settings.config.llm.model,
+        &key,
+    );
+    print_check(&llm_check);
+    if !llm_check.ok && !confirm("LLM check failed. Continue anyway?", false, interactive)? {
+        bail!("setup stopped at the LLM check");
+    }
+
+    let search_index = choose(
+        "Search provider",
+        &[
+            "Publisher RSS/Atom feeds (free)",
+            "GDELT (free, broader, sometimes rate-limited)",
+            "RSS feeds + GDELT",
+        ],
+        match settings
+            .config
+            .search
+            .provider
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "gdelt" => 1,
+            "rss+gdelt" | "both" => 2,
+            _ => 0,
+        },
+        interactive,
+    )?;
+    settings.config.search.provider = match search_index {
+        1 => "gdelt",
+        2 => "rss+gdelt",
+        _ => "rss",
+    }
+    .to_string();
+    let search_check = check_search(
+        &client,
+        &settings.config.search.provider,
+        &settings.config.search.feeds,
+    );
+    print_check(&search_check);
+    if !search_check.ok && !confirm("Search check failed. Continue anyway?", false, interactive)? {
+        bail!("setup stopped at the search check");
+    }
+
+    let old_token = settings.secrets.telegram.bot_token.clone();
+    let token_hint = if old_token.is_some() {
+        "leave blank to keep the existing token"
+    } else {
+        "required"
+    };
+    let token = prompt_secret(&format!("Telegram bot token ({token_hint})"), interactive)?;
+    if !token.trim().is_empty() {
+        settings.secrets.telegram.bot_token = Some(token.trim().to_string());
+    }
+    let token = settings
+        .telegram_token()
+        .context("a Telegram bot token is required")?
+        .to_string();
+    let telegram_check = check_telegram(&client, &token);
+    print_check(&telegram_check);
+    if !telegram_check.ok {
+        bail!("setup stopped at the Telegram check");
+    }
+
+    let token_changed = settings.secrets.telegram.bot_token != old_token;
+    let keep_pairing = settings.paired_chat().is_some()
+        && !token_changed
+        && confirm("Keep the existing Telegram pairing?", true, interactive)?;
+    let mut newly_paired = false;
+    if !keep_pairing {
+        let code = pairing_code();
+        println!(
+            "
+Send this code to your Newsy bot in a private chat:
+
+    {code}
+"
+        );
+        println!("Waiting up to 10 minutes...");
+        let outcome = pair::wait_for_pair(
+            &token,
+            &code,
+            Duration::from_secs(600),
+            &AtomicBool::new(false),
+        )?;
+        pair::apply_pairing(&mut settings, &outcome);
+        println!("Paired {} (chat {}).", outcome.username, outcome.chat_id);
+        newly_paired = true;
+    }
+
+    settings.validate()?;
+    let briefing = Briefing::load(&settings.paths.briefing(&settings.config))?;
+    briefing.validate_enabled(&settings.config)?;
+    settings.save_config()?;
+    settings.save_secrets()?;
+    if newly_paired
+        && let Some(chat_id) = settings.paired_chat()
+        && let Err(error) = pair::send_confirmation(&settings, chat_id)
+    {
+        eprintln!("warning: {error}");
+    }
+    println!(
+        "
+Saved configuration to {}",
+        settings.paths.config().display()
+    );
+    println!(
+        "Secrets are in {} (mode 0600).",
+        settings.paths.secrets().display()
+    );
+    println!("Next: `newsy config check`, then `newsy run`.");
+    Ok(())
+}
+
+fn provider_preset(kind: ProviderKind) -> (&'static str, &'static str) {
+    match kind {
+        ProviderKind::OpenAiCompatible => ("https://api.deepseek.com", "deepseek-flash"),
+        ProviderKind::Anthropic => ("https://api.anthropic.com", "claude-sonnet-4-5"),
+        ProviderKind::Gemini => (
+            "https://generativelanguage.googleapis.com",
+            "gemini-2.5-flash",
+        ),
+    }
+}
+
+fn print_check(check: &Check) {
+    let status = if check.ok { "PASS" } else { "FAIL" };
+    println!("[{status}] {}: {}", check.name, check.detail);
+}
+
+fn prompt(label: &str, default: &str, interactive: bool) -> Result<String> {
+    if !interactive {
+        return Ok(default.to_string());
+    }
+    let shown = if default.is_empty() {
+        "required".to_string()
+    } else {
+        default.to_string()
+    };
+    print!("{label} [{shown}]: ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let value = line.trim();
+    Ok(if value.is_empty() {
+        default.to_string()
+    } else {
+        value.to_string()
+    })
+}
+
+fn prompt_secret(label: &str, interactive: bool) -> Result<String> {
+    if !interactive {
+        return Ok(String::new());
+    }
+    let value = rpassword::prompt_password(format!("{label}: "))?;
+    Ok(value.trim().to_string())
+}
+
+fn confirm(label: &str, default: bool, interactive: bool) -> Result<bool> {
+    if !interactive {
+        return Ok(default);
+    }
+    let hint = if default { "Y/n" } else { "y/N" };
+    loop {
+        print!("{label} [{hint}]: ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        match line.trim().to_ascii_lowercase().as_str() {
+            "" => return Ok(default),
+            "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => continue,
+        }
+    }
+}
+
+fn choose(label: &str, options: &[&str], default: usize, interactive: bool) -> Result<usize> {
+    if !interactive {
+        return Ok(default);
+    }
+    println!("{label}:");
+    for (index, option) in options.iter().enumerate() {
+        println!("  {}) {}", index + 1, option);
+    }
+    loop {
+        print!("Choose [{}]: ", default + 1);
+        io::stdout().flush()?;
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        let value = line.trim();
+        if value.is_empty() {
+            return Ok(default);
+        }
+        if let Ok(index) = value.parse::<usize>()
+            && index >= 1
+            && index <= options.len()
+        {
+            return Ok(index - 1);
+        }
+        println!("Enter a number between 1 and {}.", options.len());
+    }
 }
 
 fn setup_blocking(paths: Paths) -> Result<()> {
@@ -619,7 +923,7 @@ fn check_llm(
         Err(_) => Check {
             name,
             ok: false,
-            detail: "network error while contacting Telegram".into(),
+            detail: "network error while contacting the provider".into(),
         },
     }
 }
@@ -711,10 +1015,10 @@ fn check_telegram(client: &reqwest::blocking::Client, token: &str) -> Check {
                 .unwrap_or("Telegram rejected the token")
                 .to_string(),
         },
-        Err(error) => Check {
+        Err(_) => Check {
             name,
             ok: false,
-            detail: error.to_string().chars().take(160).collect(),
+            detail: "network error while contacting Telegram".into(),
         },
     }
 }
@@ -734,75 +1038,18 @@ fn start_pairing(wizard: &mut Wizard) -> Result<()> {
     let cancel = Arc::new(AtomicBool::new(false));
     wizard.pairing_cancel = Some(cancel.clone());
     std::thread::spawn(move || {
-        let client = match reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-        {
-            Ok(client) => client,
+        match crate::pair::wait_for_pair(&token, &code, Duration::from_secs(600), &cancel) {
+            Ok(outcome) => {
+                let _ = tx.send(PairMsg::Paired {
+                    chat_id: outcome.chat_id,
+                    user_id: outcome.user_id,
+                    username: outcome.username,
+                });
+            }
             Err(error) => {
                 let _ = tx.send(PairMsg::Failed(error.to_string()));
-                return;
-            }
-        };
-        let mut offset: i64 = 0;
-        for _ in 0..150 {
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            let response = client
-                .get(format!("https://api.telegram.org/bot{token}/getUpdates"))
-                .query(&[
-                    ("offset", offset.to_string()),
-                    ("timeout", "20".to_string()),
-                    ("allowed_updates", "[\"message\"]".to_string()),
-                ])
-                .send();
-            let Ok(response) = response else {
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
-            };
-            let Ok(value) = response.json::<serde_json::Value>() else {
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
-            };
-            if !value["ok"].as_bool().unwrap_or(false) {
-                let detail = value["description"]
-                    .as_str()
-                    .unwrap_or("Telegram rejected the bot token")
-                    .to_string();
-                let _ = tx.send(PairMsg::Failed(detail));
-                return;
-            }
-            if let Some(updates) = value["result"].as_array() {
-                for update in updates {
-                    if let Some(id) = update["update_id"].as_i64() {
-                        offset = offset.max(id + 1);
-                    }
-                    let message = &update["message"];
-                    let text = message["text"].as_str().unwrap_or("").trim();
-                    let chat_type = message["chat"]["type"].as_str().unwrap_or("");
-                    if text.eq_ignore_ascii_case(&code) && chat_type == "private" {
-                        let chat_id = message["chat"]["id"].as_i64().unwrap_or(0);
-                        let user_id = message["from"]["id"].as_i64().unwrap_or(0);
-                        let username = message["from"]["username"]
-                            .as_str()
-                            .map(|name| format!("@{name}"))
-                            .unwrap_or_else(|| format!("user {user_id}"));
-                        if chat_id != 0 {
-                            let _ = tx.send(PairMsg::Paired {
-                                chat_id,
-                                user_id,
-                                username,
-                            });
-                            return;
-                        }
-                    }
-                }
             }
         }
-        let _ = tx.send(PairMsg::Failed(
-            "Pairing timed out. Press Enter to try again.".to_string(),
-        ));
     });
     Ok(())
 }

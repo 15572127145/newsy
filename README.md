@@ -93,6 +93,8 @@ sudo chown -R 10001:10001 data
 # Or run as your own user:
 # NEWSY_UID=$(id -u) NEWSY_GID=$(id -g) docker compose ...
 docker compose run --rm newsy setup
+# No TUI? Use line prompts instead:
+# docker compose run --rm newsy setup --headless
 docker compose up -d
 docker compose logs -f
 ```
@@ -127,11 +129,28 @@ cargo install --git https://github.com/15572127145/newsy --locked
 Then:
 
 ```bash
-newsy setup           # terminal wizard; tests each key live
+newsy setup           # full-screen wizard; tests each key live
+# or, over SSH / without a TUI:
+newsy setup --headless
+newsy pair            # re-pair Telegram only, without re-entering provider keys
 newsy config check    # validates files, keys, model tool calling, search, Telegram
 newsy run-once --dry-run
 newsy run             # bot + scheduler
 ```
+
+`newsy setup --headless` asks the same questions as line prompts: provider kind,
+API base URL, model, key, search provider, Telegram token, then a pairing code.
+Secrets can come from the environment instead of prompts, which is useful for
+Docker or automation:
+
+```bash
+NEWSY_LLM_API_KEY=... NEWSY_TELEGRAM_BOT_TOKEN=... newsy setup --headless
+```
+
+With no TTY, existing values and environment variables are used; the pairing
+code is printed and the command waits for you to send it to the bot. Stop
+`newsy run` before running `newsy pair`, because Telegram allows only one
+long-poll consumer per token.
 
 `newsy setup` stores config in your platform config directory by default:
 `~/.config/newsy` on Linux, `~/Library/Application Support/newsy` on macOS and
@@ -265,6 +284,18 @@ work.
 | Anthropic | `anthropic` | `https://api.anthropic.com` | native Messages API |
 | Gemini | `gemini` | `https://generativelanguage.googleapis.com` | native generateContent |
 
+If you use a gateway or aggregator, choose **OpenAI-compatible** and put its
+base URL and key in `[llm]`. The setup wizard and `newsy setup --headless` both
+ask for the base URL and model, so DeepSeek, OpenRouter, a company gateway and a
+local Ollama server all use the same path:
+
+```toml
+[llm]
+provider = "openai_compatible"
+base_url = "https://gateway.example.com/v1"
+model = "deepseek-flash"
+```
+
 Set `pricing` to your provider's current per-million-token rates; `/cost` and
 the report footer are estimates based on those numbers. Cached input tokens are
 not discounted in the estimate.
@@ -383,7 +414,8 @@ src/report.rs       prompt, validation, footer, Telegram markdown/HTML
 src/bot.rs          command routing, authorisation, callbacks
 src/scheduler.rs    timezone-aware next-run calculation
 src/service.rs      process supervision, job queue, run recording
-src/setup.rs        ratatui setup wizard and Telegram pairing
+src/setup.rs        ratatui wizard, headless prompts, live checks
+src/pair.rs         Telegram pairing and re-pairing
 src/store.rs        SQLite memory, history, usage, delivery mappings
 src/fetch.rs        guarded HTTP fetch and readable article extraction
 src/llm/            provider trait + OpenAI-compatible, Anthropic, Gemini

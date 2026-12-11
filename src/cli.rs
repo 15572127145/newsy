@@ -19,8 +19,14 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run the first-time setup wizard (local terminal only)
-    Setup,
+    /// Run the first-time setup wizard
+    Setup {
+        /// Use line prompts instead of the full-screen TUI (SSH, Docker, scripts)
+        #[arg(long)]
+        headless: bool,
+    },
+    /// Pair (or re-pair) Telegram without changing provider settings
+    Pair,
     /// Run the Telegram bot and the daily scheduler
     Run,
     /// Generate and deliver one briefing now
@@ -50,7 +56,14 @@ pub async fn run() -> Result<()> {
     let cli = Cli::parse();
     let paths = Paths::discover()?;
     match cli.command {
-        Command::Setup => setup::run_setup(paths).await,
+        Command::Setup { headless } => {
+            if headless {
+                setup::run_headless(paths).await
+            } else {
+                setup::run_setup(paths).await
+            }
+        }
+        Command::Pair => crate::pair::run_cli(paths).await,
         Command::Run => {
             let settings = Settings::load(paths)?;
             settings.validate()?;
